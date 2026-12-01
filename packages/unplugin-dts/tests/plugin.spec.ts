@@ -158,6 +158,55 @@ describe('plugin tests', () => {
     expect(runtime.getProgram().getSourceFile(normalizePath(sourcePath)).text).toContain("'after'")
   })
 
+  it('should skip transforms for later output formats once declarations are emitted', async () => {
+    tempDir = mkdtempSync(pathResolve(tmpdir(), 'unplugin-dts-'))
+    const sourcePath = pathResolve(tempDir, 'index.ts')
+
+    writeFileSync(
+      pathResolve(tempDir, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: {}, include: ['index.ts'] }),
+    )
+    writeFileSync(sourcePath, "export const value = 'before'\n")
+
+    let runtime: any
+    const context = { addWatchFile: () => {} }
+    const plugin = pluginFactory(
+      {
+        processor: 'ts',
+        root: tempDir,
+        outDirs: pathResolve(tempDir, 'dist'),
+        tsconfigPath: 'tsconfig.json',
+        afterBootstrap: (instance: any) => {
+          runtime = instance
+        },
+      },
+      { framework: 'vite' },
+    )
+    const transform = (code: string) =>
+      (plugin as any).transform.handler.call(context, code, sourcePath)
+
+    await (plugin as any).buildStart.call(context)
+    const runtimeTransform = vi.spyOn(runtime, 'transform')
+
+    // First output format: the module is transformed, then declarations are emitted.
+    await transform("export const value = 'before'\n")
+    await (plugin as any).writeBundle()
+    expect(runtimeTransform).toHaveBeenCalledTimes(1)
+
+    // Second output format of the same build: the hooks are replayed.
+    await (plugin as any).buildStart.call(context)
+    await transform("export const value = 'before'\n")
+    await (plugin as any).writeBundle()
+    expect(runtimeTransform).toHaveBeenCalledTimes(1)
+
+    // A watched change starts a new build: transforms are needed again.
+    writeFileSync(sourcePath, "export const value = 'after'\n")
+    ;(plugin as any).watchChange.call(context, sourcePath, { event: 'update' })
+    await (plugin as any).buildStart.call(context)
+    await transform("export const value = 'after'\n")
+    expect(runtimeTransform).toHaveBeenCalledTimes(2)
+  })
+
   it('should keep the bootstrapped Runtime identity across fresh config rebuilds', async () => {
     tempDir = mkdtempSync(pathResolve(tmpdir(), 'unplugin-dts-'))
     const configPath = pathResolve(tempDir, 'tsconfig.json')
