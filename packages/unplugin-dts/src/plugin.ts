@@ -596,7 +596,9 @@ export const pluginFactory: UnpluginFactory<PluginOptions | undefined, false> = 
       async handler(code, id) {
         id = normalizePath(id).split('?')[0]
 
-        if (isDev || !runtime) return
+        // Bundlers replay the hooks for every output format, while declarations are
+        // emitted only once per build: later transforms would never be emitted.
+        if (isDev || !runtime || bundled) return
 
         if (!runtime.matchResolver(id) && !tjsRE.test(id)) return
 
