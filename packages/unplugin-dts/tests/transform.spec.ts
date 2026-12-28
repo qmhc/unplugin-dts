@@ -307,6 +307,39 @@ describe('transform tests', () => {
     })
   })
 
+  it('test: transformCode (process aliases in module blocks)', () => {
+    const transform = (content: string) =>
+      transformCode({
+        content,
+        filePath: resolve(__dirname, './src/index.ts'),
+        aliases: [{ find: '@', replacement: resolve(__dirname, './src') }],
+        aliasesExclude: [],
+        staticImport: false,
+        clearPureImport: false,
+        cleanVueFileName: false,
+      })
+
+    const block = (path: string) =>
+      [
+        "declare module 'vue' {",
+        `  import { A } from '${path}/a';`,
+        '  export interface GlobalComponents {',
+        `    A: A<import('${path}/b').B<typeof import('${path}/c').default>>;`,
+        '  }',
+        '}',
+      ].join('\n')
+
+    const result = transform(`${block('@')}\nexport {};\n`)
+    expect(result.content).toBe(`${block('.')}\nexport {};\n`)
+
+    expect(transform("declare global {\n  type A = import('@/a').A;\n}\nexport {};\n").content).toBe(
+      "declare global {\n  type A = import('./a').A;\n}\nexport {};\n",
+    )
+    expect(transform("export declare namespace N {\n  type A = import('@/a').A;\n}\n").content).toBe(
+      "export declare namespace N {\n  type A = import('./a').A;\n}\n",
+    )
+  })
+
   it('test: transformCode (integration test)', () => {
     const tsPaths = {
       '@/*': ['src/*'],

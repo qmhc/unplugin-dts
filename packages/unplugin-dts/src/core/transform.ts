@@ -19,7 +19,7 @@ export function normalizeGlob(path: string) {
 }
 
 function walkSourceFile(
-  sourceFile: ts.SourceFile,
+  sourceFile: ts.Node,
   callback: (node: ts.Node, parent: ts.Node) => void | boolean,
 ) {
   function walkNode(
@@ -348,6 +348,15 @@ export function transformCode(options: {
           }
         }
 
+        // Imports in the block have to stay in it, so only rewrite their specifiers in place
+        walkModuleSpecifiers(node.body, specifier => {
+          const name = toLibName(specifier)
+
+          if (name !== specifier.text) {
+            s.update(specifier.getStart(ast), specifier.end, `'${name}'`)
+          }
+        })
+
         if (
           (!libName || !libName.startsWith('.')) &&
           node.modifiers?.[0] &&
@@ -381,6 +390,55 @@ export function transformCode(options: {
 }
 
 /**
+ * Calls back with every module specifier in a node.
+ */
+function walkModuleSpecifiers(root: ts.Node, callback: (specifier: ts.StringLiteral) => void) {
+  walkSourceFile(root, node => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      callback(node.moduleSpecifier)
+      return false
+    }
+
+    if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteral(node.argument.literal)
+    ) {
+      callback(node.argument.literal)
+      // Type arguments can contain other imports
+      return !!node.typeArguments
+    }
+
+    if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      node.moduleReference.expression &&
+      ts.isStringLiteral(node.moduleReference.expression)
+    ) {
+      callback(node.moduleReference.expression)
+      return false
+    }
+
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      ts.isStringLiteral(node.arguments[0])
+    ) {
+      callback(node.arguments[0])
+      return false
+    }
+
+    if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) {
+      callback(node.name)
+    }
+  })
+}
+
+/**
  * 仅改写声明内的模块引用，不改变其余声明结构。
  */
 export function transformModuleSpecifiers(
@@ -397,48 +455,7 @@ export function transformModuleSpecifiers(
     }
   }
 
-  walkSourceFile(ast, node => {
-    if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-      node.moduleSpecifier &&
-      ts.isStringLiteral(node.moduleSpecifier)
-    ) {
-      update(node.moduleSpecifier)
-      return false
-    }
-
-    if (
-      ts.isImportTypeNode(node) &&
-      ts.isLiteralTypeNode(node.argument) &&
-      ts.isStringLiteral(node.argument.literal)
-    ) {
-      update(node.argument.literal)
-      return false
-    }
-
-    if (
-      ts.isImportEqualsDeclaration(node) &&
-      ts.isExternalModuleReference(node.moduleReference) &&
-      node.moduleReference.expression &&
-      ts.isStringLiteral(node.moduleReference.expression)
-    ) {
-      update(node.moduleReference.expression)
-      return false
-    }
-
-    if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      ts.isStringLiteral(node.arguments[0])
-    ) {
-      update(node.arguments[0])
-      return false
-    }
-
-    if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) {
-      update(node.name)
-    }
-  })
+  walkModuleSpecifiers(ast, update)
 
   return s.toString()
 }
